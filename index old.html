@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Block Dodger Arcade</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:16px;background:radial-gradient(circle at top,#263a63,#0b1020 65%);color:#f4f7ff;font-family:system-ui,Arial,sans-serif;display:grid;place-items:center}
+main{width:min(100%,520px);text-align:center}
+h1{font-size:clamp(2rem,8vw,3rem);letter-spacing:.06em;margin:4px 0;color:#75e0c1;text-shadow:0 4px 22px #75e0c155}
+.sub{margin:0 0 12px;color:#c3cde5}
+.stats{display:flex;gap:9px;margin:12px 0}.stat{flex:1;padding:10px 6px;background:#202e4d;border:1px solid #40577f;border-radius:12px;font-weight:750}
+canvas{width:100%;height:auto;display:block;background:#0a1121;border:2px solid #536b98;border-radius:16px;touch-action:none;box-shadow:0 14px 40px #0007}
+.panel{margin:12px 0;padding:14px;background:#182541;border:1px solid #40577f;border-radius:15px}
+button,select{font:inherit;font-weight:750;border:0;border-radius:11px;padding:11px 15px;margin:4px;background:#75e0c1;color:#102238;cursor:pointer}
+button.secondary{background:#34486e;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;justify-content:center;flex-wrap:wrap;gap:4px}
+.hidden{display:none!important}.help{font-size:.88rem;color:#afbddb;margin:10px 0}
+#message{min-height:24px;color:#ffe49a;font-weight:700}
+.controls{display:flex;justify-content:center;gap:18px;margin:12px 0}
+.controls button{width:92px;height:76px;font-size:2rem;padding:0;margin:0;border:2px solid #7891bd;box-shadow:0 5px 0 #1b2b49;touch-action:none}
+.controls button:active{transform:translateY(3px);box-shadow:0 2px 0 #1b2b49}
+.shop-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+</style>
+</head>
+<body>
+<main>
+ <h1>BLOCK DODGER</h1><p class="sub">Dodge blocks. Collect coins. Beat your best!</p>
+ <div class="stats">
+  <div class="stat">Score<br><span id="score">0</span></div>
+  <div class="stat">Coins<br><span id="coins">0</span> 🪙</div>
+  <div class="stat">Best<br><span id="best">0</span></div>
+ </div>
+ <canvas id="game" width="480" height="600" aria-label="Block Dodger game area"></canvas>
+ <section id="menu" class="panel">
+  <h2 id="menuTitle">Ready to play?</h2>
+  <p class="help">Choose your difficulty, then dodge the falling blocks and collect coins.</p>
+  <div class="row">
+   <select id="difficulty" aria-label="Difficulty">
+    <option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option>
+   </select>
+   <button id="play">PLAY</button>
+  </div>
+  <div class="row">
+   <button class="secondary" id="shop">Character shop</button>
+   <button class="secondary" id="sound">Effects: ON</button>
+   <button class="secondary" id="music">Music: ON</button>
+  </div>
+  <div id="shopPanel" class="hidden">
+   <h3>Character shop</h3>
+   <p class="help">Choose a colour. Unlock new skins with coins.</p>
+   <div class="shop-grid" id="skins"></div>
+  </div>
+  <p id="message"></p>
+ </section>
+ <section id="gameOver" class="panel hidden">
+  <h2>GAME OVER</h2>
+  <p class="help">Nice try! Here's how you did:</p>
+  <div class="stats">
+   <div class="stat">Your score<br><span id="finalScore">0</span></div>
+   <div class="stat">Coins this run<br><span id="runCoins">0</span> 🪙</div>
+   <div class="stat">Best score<br><span id="finalBest">0</span></div>
+  </div>
+  <p class="help">Total coins saved: <strong id="totalCoinsFinal">0</strong> 🪙</p>
+  <div class="row">
+   <button id="restart">PLAY AGAIN</button>
+   <button class="secondary" id="backMenu">MAIN MENU</button>
+  </div>
+ </section>
+ <div class="controls">
+  <button class="secondary" id="left" aria-label="Move left">◀</button>
+  <button class="secondary" id="right" aria-label="Move right">▶</button>
+ </div>
+ <div class="row"><button class="secondary" id="pause">Pause</button></div>
+ <p class="help">Keyboard: ← → or A / D. Phone: use the bigger arrows or drag your character. Avoid red blocks; collect gold coins.</p>
+</main>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const read=(k,d)=>{try{let v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch{return d}};
+let totalCoins=read('bdCoins',0),best=read('bdBest',0),owned=read('bdOwned',['mint']),skin=read('bdSkin','mint'),soundOn=read('bdSound',true),musicOn=read('bdMusic',true);
+const colours={mint:'#75e0c1',blue:'#62a8ff',pink:'#ff82bd',gold:'#ffd166',purple:'#b69cff',orange:'#ff9f5a',red:'#ff6478',lime:'#b7ed70',ice:'#9cecff',white:'#f2f5ff',coral:'#ff786e',violet:'#d18cff'};
+const prices={mint:0,blue:10,pink:10,gold:15,purple:15,orange:15,red:20,lime:20,ice:20,white:25,coral:25,violet:25};
+let player,blocks,coins,score,runCoins=0,playing=false,paused=false,keys={},last=0,spawn=0,coinSpawn=0,frame=0,difficulty='normal',audio,musicTimer=null,musicStep=0;
+function save(){localStorage.setItem('bdCoins',JSON.stringify(totalCoins));localStorage.setItem('bdBest',JSON.stringify(best));localStorage.setItem('bdOwned',JSON.stringify(owned));localStorage.setItem('bdSkin',JSON.stringify(skin));localStorage.setItem('bdSound',JSON.stringify(soundOn));localStorage.setItem('bdMusic',JSON.stringify(musicOn));}
+function updateHUD(){$('score').textContent=score||0;$('coins').textContent=totalCoins;$('best').textContent=best;}
+function getAudio(){audio=audio||new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();return audio;}
+function tone(freq,dur=.12,vol=.025){if(!soundOn)return;try{let a=getAudio(),o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=freq;o.connect(g);g.connect(a.destination);g.gain.setValueAtTime(vol,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+dur);o.start();o.stop(a.currentTime+dur);}catch{}}
+function startMusic(){stopMusic();if(!musicOn)return;try{getAudio();const melody=[392,494,587,494,440,523,659,523,392,494,587,784,659,587,494,440];musicStep=0;musicTimer=setInterval(()=>{if(!playing||paused||!musicOn)return;let f=melody[musicStep%melody.length];try{let a=getAudio(),o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(.0001,a.currentTime);g.gain.linearRampToValueAtTime(.018,a.currentTime+.025);g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+.28);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.3);}catch{}musicStep++;},310);}catch{}}
+function stopMusic(){if(musicTimer){clearInterval(musicTimer);musicTimer=null;}}
+function init(){score=0;runCoins=0;spawn=0;coinSpawn=0;frame=0;blocks=[];coins=[];player={x:220,y:525,w:40,h:40};updateHUD();}
+function draw(){
+ ctx.clearRect(0,0,480,600);ctx.strokeStyle='#1a2945';ctx.lineWidth=1;
+ for(let x=0;x<480;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,600);ctx.stroke();}
+ for(let y=0;y<600;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(480,y);ctx.stroke();}
+ coins.forEach(c=>{ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(c.x,c.y,c.r,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff0b0';ctx.lineWidth=3;ctx.stroke();});
+ blocks.forEach(b=>{ctx.fillStyle='#ff6478';ctx.fillRect(b.x,b.y,b.w,b.h);ctx.fillStyle='#ff9ba8';ctx.fillRect(b.x+4,b.y+4,Math.max(0,b.w-8),4);});
+ ctx.fillStyle=colours[skin]||colours.mint;ctx.fillRect(player.x,player.y,player.w,player.h);
+ ctx.fillStyle='#102238';ctx.fillRect(player.x+9,player.y+10,6,6);ctx.fillRect(player.x+25,player.y+10,6,6);
+ if(!playing){ctx.fillStyle='#dce6ff';ctx.textAlign='center';ctx.font='20px system-ui';ctx.fillText('Press PLAY to start',240,300);}
+ if(paused){ctx.fillStyle='#07101dcc';ctx.fillRect(0,0,480,600);ctx.fillStyle='white';ctx.textAlign='center';ctx.font='bold 36px system-ui';ctx.fillText('PAUSED',240,300);}
+}
+function setMessage(t){$('message').textContent=t;}
+function start(){difficulty=$('difficulty').value;init();playing=true;paused=false;$('pause').textContent='Pause';$('menu').classList.add('hidden');$('gameOver').classList.add('hidden');last=performance.now();tone(660);startMusic();requestAnimationFrame(loop);}
+function finish(){playing=false;paused=false;stopMusic();if(score>best)best=score;save();updateHUD();$('menu').classList.add('hidden');$('gameOver').classList.remove('hidden');$('finalScore').textContent=score;$('runCoins').textContent=runCoins;$('finalBest').textContent=best;$('totalCoinsFinal').textContent=totalCoins;$('shopPanel').classList.add('hidden');tone(180,.2);draw();}
+function togglePause(){if(!playing)return;paused=!paused;$('pause').textContent=paused?'Resume':'Pause';if(!paused){last=performance.now();requestAnimationFrame(loop);}draw();}
+function loop(now){if(!playing||paused)return;let dt=Math.min((now-last)/16.67,2);last=now;
+ let move=(keys.ArrowLeft||keys.a?-1:0)+(keys.ArrowRight||keys.d?1:0);player.x+=move*5.2*dt;player.x=Math.max(0,Math.min(440,player.x));
+ let base={easy:48,normal:34,hard:24}[difficulty],fall={easy:2.4,normal:3.3,hard:4.4}[difficulty];
+ spawn+=dt;if(spawn>Math.max(13,base-score*.12)){spawn=0;let w=28+Math.random()*42;blocks.push({x:Math.random()*(480-w),y:-45,w,h:24+Math.random()*25});}
+ coinSpawn+=dt;if(coinSpawn>65){coinSpawn=0;coins.push({x:18+Math.random()*444,y:-20,r:10});}
+ blocks.forEach(b=>b.y+=(fall+score*.009)*dt);coins.forEach(c=>c.y+=2.6*dt);
+ blocks=blocks.filter(b=>b.y<620);coins=coins.filter(c=>c.y<620);
+ for(let b of blocks){if(player.x<b.x+b.w&&player.x+40>b.x&&player.y<b.y+b.h&&player.y+40>b.y){finish();return;}}
+ coins=coins.filter(c=>{let hit=Math.hypot((player.x+20)-c.x,(player.y+20)-c.y)<25;if(hit){totalCoins++;runCoins++;save();updateHUD();tone(850,.07,.035);}return !hit;});
+ frame++;if(frame%6===0){score++;updateHUD();}draw();requestAnimationFrame(loop);
+}
+function renderShop(){let root=$('skins');root.innerHTML='';Object.entries(colours).forEach(([name,color])=>{let b=document.createElement('button');let cost=prices[name];b.className=owned.includes(name)?'secondary':'';b.textContent=(skin===name?'✓ ':'')+name[0].toUpperCase()+name.slice(1)+(owned.includes(name)?'':' · '+cost+' 🪙');b.style.border=skin===name?'2px solid white':'0';b.style.background=owned.includes(name)?'#34486e':color;b.style.color=owned.includes(name)?'#fff':'#142238';b.addEventListener('click',()=>{if(!owned.includes(name)){if(totalCoins<cost){setMessage('You need '+cost+' coins for that colour.');return;}totalCoins-=cost;owned.push(name);setMessage(name+' unlocked!');}skin=name;save();updateHUD();renderShop();draw();});root.appendChild(b);});}
+$('play').addEventListener('click',start);$('restart').addEventListener('click',start);$('backMenu').addEventListener('click',()=>{$('gameOver').classList.add('hidden');$('menu').classList.remove('hidden');$('menuTitle').textContent='Ready to play?';$('play').textContent='PLAY';draw();});
+$('shop').addEventListener('click',()=>{$('shopPanel').classList.toggle('hidden');renderShop();});
+$('sound').addEventListener('click',()=>{soundOn=!soundOn;$('sound').textContent='Effects: '+(soundOn?'ON':'OFF');save();tone(520);});
+$('music').addEventListener('click',()=>{musicOn=!musicOn;$('music').textContent='Music: '+(musicOn?'ON':'OFF');save();if(musicOn&&playing&&!paused)startMusic();else stopMusic();});
+$('pause').addEventListener('click',togglePause);
+document.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys[e.key]=true;if(e.key===' '&&!playing)start();});
+document.addEventListener('keyup',e=>keys[e.key]=false);
+function hold(id,key){$(id).addEventListener('pointerdown',e=>{e.preventDefault();keys[key]=true;});['pointerup','pointerleave','pointercancel'].forEach(ev=>$(id).addEventListener(ev,()=>keys[key]=false));}
+hold('left','ArrowLeft');hold('right','ArrowRight');
+let dragging=false;canvas.addEventListener('pointerdown',e=>{dragging=true;moveTo(e);});canvas.addEventListener('pointermove',e=>{if(dragging)moveTo(e);});window.addEventListener('pointerup',()=>dragging=false);
+function moveTo(e){let r=canvas.getBoundingClientRect();player.x=Math.max(0,Math.min(440,(e.clientX-r.left)*480/r.width-20));}
+$('sound').textContent='Effects: '+(soundOn?'ON':'OFF');$('music').textContent='Music: '+(musicOn?'ON':'OFF');init();renderShop();draw();
+})();
+</script>
+</body></html>
